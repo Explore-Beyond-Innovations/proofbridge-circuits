@@ -1,6 +1,7 @@
 package events
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"math/big"
@@ -332,5 +333,31 @@ func TestNonCanonicalSecretRefused(t *testing.T) {
 		if c0.IsSolved(w, solver.OverrideHint(solver.GetHintID(nbits), alias)) == nil {
 			t.Errorf("%s: second nullifier from a non-canonical secret accepted", s.Name)
 		}
+	}
+}
+
+// The development setup is reproducible from its seed, and the seed is what it depends on.
+func TestDevSetupIsReproducible(t *testing.T) {
+	ccs, err := Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vkBytes := func(seed string) []byte {
+		_, vk, err := DevSetup(ccs, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		if _, err := vk.WriteTo(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	a, b := vkBytes(DevSeed), vkBytes(DevSeed)
+	if !bytes.Equal(a, b) {
+		t.Fatal("two development setups from one seed differ")
+	}
+	if bytes.Equal(a, vkBytes(DevSeed+"x")) {
+		t.Fatal("a different seed gave the same keys")
 	}
 }
