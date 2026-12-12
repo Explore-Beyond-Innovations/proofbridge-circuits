@@ -305,7 +305,7 @@ func TestNonCanonicalSecretRefused(t *testing.T) {
 		}
 		return nil
 	}
-	// An alias secret + r fits in 255 bits only when secret < 2^255 - r (about 9% of secrets): use one.
+	// An alias secret + r fits in 255 bits only when secret < 2^255 - r (about 10% of secrets): use one.
 	var small fr.Element
 	small.SetBigInt(new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 240), big.NewInt(7)))
 	for _, s := range stmts[1:] {
