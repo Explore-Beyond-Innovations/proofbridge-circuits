@@ -19,6 +19,7 @@ import (
 	"github.com/consensys/gnark/backend/groth16"
 	gbls "github.com/consensys/gnark/backend/groth16/bls12-381"
 	"github.com/consensys/gnark/frontend"
+	"github.com/consensys/gnark/logger"
 
 	events "github.com/Explore-Beyond-Innovations/proofbridge-circuits/events-groth16"
 )
@@ -105,6 +106,7 @@ func prove(s events.Statement) string {
 }
 
 func main() {
+	logger.Disable() // stdout carries only the ABI-encoded result
 	if len(os.Args) < 2 {
 		fail("usage: pbprove nullifiers|deposit|event ...")
 	}
