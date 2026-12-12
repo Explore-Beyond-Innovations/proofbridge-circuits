@@ -1,13 +1,8 @@
-// Command mmr-vectors writes the MMR parity fixture on Poseidon2 / BLS12-381, in the schema of the contracts'
-// t2-mmr.json (leaf vectors, forged extension, proof parity) plus roots after N appends.
-//
-//	go run ./cmd/mmr-vectors -orders <contracts>/test-vectors/order-hash-v2.json -out <contracts>/test-vectors/groth16/t2-mmr.json
 package main
 
 import (
 	"encoding/hex"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"math/big"
 	"os"
@@ -45,17 +40,9 @@ func leaf(orderHash string, domain int) fr.Element {
 	return events.Hash(orderHashMod(orderHash), fr.NewElement(uint64(domain)))
 }
 
-func must(err error) {
-	if err != nil {
-		panic(err)
-	}
-}
-
-func main() {
-	ordersPath := flag.String("orders", "", "contracts/test-vectors/order-hash-v2.json")
-	outPath := flag.String("out", "", "output JSON")
-	flag.Parse()
-	raw, err := os.ReadFile(*ordersPath)
+// mmrSections builds the MMR, leaf and field sections of the parity file from order-hash-v2.json.
+func mmrSections(ordersPath string) map[string]any {
+	raw, err := os.ReadFile(ordersPath)
 	must(err)
 	var orders struct {
 		Vectors []struct {
@@ -127,7 +114,7 @@ func main() {
 		})
 	}
 
-	// Roots after N appends of (keccak256("order-k"), side k % 6): the values in events-groth16.json's mmr_roots.
+	// Roots after N appends of (keccak256("order-k"), side k % 6).
 	a := events.NewMMR(events.DomainTag())
 	var appendRoots, checkpoints []map[string]any
 	marks := map[uint64]bool{}
@@ -162,19 +149,19 @@ func main() {
 		{"name": "non-canonical/max-word", "value": word(maxWord), "canonical": false},
 		{"name": "canonical/zero", "value": word(new(big.Int)), "canonical": true},
 	}
-	domains := map[string]int{}
-	for d, n := range domainNames {
-		domains[n] = d
+	// nullifiers for a fixed secret: the half-custody split the escrows' public inputs carry
+	secret := fr.NewElement(0)
+	secret.SetBytes(mustHex("220397148885a7c7651c5862e1583322f68c2f0ea26945c0d2a5faa8e5941820"))
+	var nullifiers []map[string]any
+	for i := range orders.Vectors {
+		m := orderHashMod(oh(i))
+		nullifiers = append(nullifiers, map[string]any{
+			"orderHash": oh(i), "secret": hx(secret),
+			"domain0": hx(events.Nullifier(secret, m, 0)), "domain1": hx(events.Nullifier(secret, m, 1)),
+		})
 	}
-	out := map[string]any{
-		"_meta": map[string]any{
-			"spec":         "MMR parity on Poseidon2 t=4 over BLS12-381 (CAP-75 constants); the schema of t2-mmr.json plus appendRoots",
-			"generator":    "proof_circuits/events-groth16/cmd/mmr-vectors (gnark-crypto, the circuit's native MMR)",
-			"leafEncoding": "leaf = poseidon2(orderHash mod r, domain); the tree node is poseidon2(leafIndex, leaf); root = hash_3(DOMAIN_TAG, size, fold(peaks))",
-			"domains":      domains,
-			"domainTag":    hx(events.DomainTag()),
-			"source":       "leaf digests derive from order-hash-v2.json",
-		},
+
+	return map[string]any{
 		"leafVectors": leafVectors,
 		"forgedExtension": map[string]any{
 			"history": history, "honestRoots": honestRoots, "forged": forged,
@@ -189,11 +176,15 @@ func main() {
 		},
 		"canonicalityCount": len(canon),
 		"canonicality":      canon,
+		"nullifiers":        nullifiers,
 		"appendRoots":       appendRoots,
 		// the same sequence continued to width 1,100: roots at the 2^k - 1 / 2^k / 2^k + 1 boundaries
 		"appendCheckpoints": checkpoints,
 	}
-	j, _ := json.MarshalIndent(out, "", "  ")
-	must(os.WriteFile(*outPath, append(j, '\n'), 0o644))
-	fmt.Println("wrote", *outPath)
+}
+
+func mustHex(h string) []byte {
+	b, err := hex.DecodeString(h)
+	must(err)
+	return b
 }

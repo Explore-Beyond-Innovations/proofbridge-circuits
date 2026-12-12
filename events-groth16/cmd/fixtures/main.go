@@ -1,5 +1,9 @@
 // Command fixtures compiles the circuit, runs the seeded development setup (reproducible, insecure by design),
-// proves the sample statements and writes the verifier fixtures for the EVM and Soroban tests.
+// proves the sample statements and writes the one parity file every side's tests read (the prover's own tests,
+// forge, Soroban, and proofbridge_mmr from B1): VK, proofs and public inputs, Poseidon2 vectors, leaves, MMR roots
+// and proofs, nullifiers and the canonicality rows.
+//
+//	go run ./cmd/fixtures -orders <contracts>/test-vectors/order-hash-v2.json -json <contracts>/test-vectors/groth16/parity.json
 package main
 
 import (
@@ -69,11 +73,16 @@ func must(err error) {
 }
 
 func main() {
-	outJSON := flag.String("json", "fixtures/events-groth16.json", "fixture JSON")
+	outJSON := flag.String("json", "", "the parity file (contracts/test-vectors/groth16/parity.json)")
+	ordersPath := flag.String("orders", "", "contracts/test-vectors/order-hash-v2.json")
 	outVk := flag.String("vk-sol", "", "write the VK Solidity library here")
 	outGnark := flag.String("gnark-sol", "", "write gnark's exported Solidity verifier here")
 	outVkBin := flag.String("vk-bin", "", "write the gnark VK binary here")
 	flag.Parse()
+	if *outJSON == "" || *ordersPath == "" {
+		fmt.Fprintln(os.Stderr, "fixtures: -json and -orders are required")
+		os.Exit(2)
+	}
 
 	t := time.Now()
 	ccs, err := frontend.Compile(ecc.BLS12_381.ScalarField(), r1cs.NewBuilder, &events.Circuit{})
@@ -133,16 +142,6 @@ func main() {
 		}
 		vectors = append(vectors, map[string]any{"inputs": hs, "out": frHex(events.Hash(xs...))})
 	}
-	// MMR roots after n appends of H(keccak("order-k") mod r, k % 6), for the MerkleManager parity tests.
-	var roots []map[string]any
-	tree := events.NewMMR(events.DomainTag())
-	for k := uint64(0); k < 64; k++ {
-		oh := events.KeccakModR([]byte(fmt.Sprintf("order-%d", k)))
-		tree.Append(events.Hash(oh, fr.NewElement(k%6)))
-		if n := k + 1; n <= 8 || n == 33 || n == 64 {
-			roots = append(roots, map[string]any{"width": n, "root": frHex(tree.Root())})
-		}
-	}
 	out := map[string]any{
 		"curve": "bls12-381", "system": "groth16", "prover": "gnark v0.16.5",
 		"setup":       "seeded development setup (events.DevSeed): reproducible, insecure, for tests only",
@@ -151,7 +150,22 @@ func main() {
 			"alpha": g1Raw(gvk.G1.Alpha), "beta": g2Raw(gvk.G2.Beta), "gamma": g2Raw(gvk.G2.Gamma),
 			"delta": g2Raw(gvk.G2.Delta), "ic": ic,
 		},
-		"proofs": proofs, "poseidon2_vectors": vectors, "mmr_roots": roots,
+		"proofs": proofs, "poseidon2_vectors": vectors,
+	}
+	for k, v := range mmrSections(*ordersPath) {
+		out[k] = v
+	}
+	out["_meta"] = map[string]any{
+		"spec": "ProofBridge parity vectors on BLS12-381: the events circuit's VK and proofs (gnark Groth16), Poseidon2 t=4 " +
+			"(CAP-75 constants), leaves, MMR roots and proofs, nullifiers and the canonicality rows. One file, read by the " +
+			"prover's tests, forge, Soroban and (from B1) proofbridge_mmr.",
+		"domainTag":    frHex(events.DomainTag()),
+		"generator":    "proof_circuits/events-groth16/cmd/fixtures",
+		"leafEncoding": "leaf = poseidon2(orderHash mod r, domain); the tree node is poseidon2(leafIndex, leaf); root = hash_3(DOMAIN_TAG, size, fold(peaks))",
+		"nullifiers":   "domain 1 (the bridger's) = poseidon2(secret[0:16] || 0^16, orderHash mod r); domain 0 (the maker's) = poseidon2(orderHash mod r, 0^16 || secret[16:32])",
+		"encoding":     "proofs[].proof and vk_soroban are raw hex (no 0x); every MMR, leaf, nullifier and canonicality value is 0x-prefixed 32-byte big-endian hex",
+		"domains":      map[string]int{"ORDER": 0, "AD": 1, "CANCEL": 2, "SETTLED": 3, "REGISTERED": 4, "FORFEIT": 5},
+		"source":       "leaf digests and nullifiers derive from order-hash-v2.json; appendRoots from keccak256(\"order-k\")",
 	}
 	j, _ := json.MarshalIndent(out, "", "  ")
 	must(os.MkdirAll(filepath.Dir(*outJSON), 0o755))
