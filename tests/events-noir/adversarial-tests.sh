@@ -7,8 +7,8 @@
 # Run: ./adversarial-tests.sh    (from proof_circuits/tests)
 #
 set -uo pipefail
-TESTS="$(cd "$(dirname "$0")" && pwd)"          # proof_circuits/tests/events
-CIRCUIT="$TESTS/../../events"
+TESTS="$(cd "$(dirname "$0")" && pwd)"          # proof_circuits/tests/events-noir
+CIRCUIT="$TESTS/../../events-noir"
 SDK="$TESTS/../../../packages/proofbridge_mmr"
 FAKE='0x00000000000000000000000000000000000000000000000000000000deadbeef'
 

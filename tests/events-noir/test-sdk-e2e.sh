@@ -8,8 +8,8 @@
 # CI-friendly: exits non-zero on any failure.
 #
 set -uo pipefail
-TESTS="$(cd "$(dirname "$0")" && pwd)"          # proof_circuits/tests/events
-CIRCUIT="$TESTS/../../events"
+TESTS="$(cd "$(dirname "$0")" && pwd)"          # proof_circuits/tests/events-noir
+CIRCUIT="$TESTS/../../events-noir"
 SDK="$TESTS/../../../packages/proofbridge_mmr"
 
 echo "==> generating a proof with the SDK"
