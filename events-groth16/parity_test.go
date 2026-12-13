@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -47,6 +48,9 @@ func hexOf(e fr.Element) string { b := e.Bytes(); return "0x" + hex.EncodeToStri
 // Poseidon2 vectors, the leaves, the append roots and checkpoints, the nullifiers and the canonicality rows.
 func TestParityFile(t *testing.T) {
 	raw, err := os.ReadFile(parityPath())
+	if os.IsNotExist(err) && os.Getenv("PB_PARITY_REQUIRED") != "" {
+		t.Fatalf("no parity file at %s and PB_PARITY_REQUIRED is set", parityPath())
+	}
 	if os.IsNotExist(err) {
 		t.Skipf("no parity file at %s (set PB_PARITY to run outside the monorepo)", parityPath())
 	}
@@ -56,6 +60,9 @@ func TestParityFile(t *testing.T) {
 	var f struct {
 		VkSoroban struct {
 			Alpha string   `json:"alpha"`
+			Beta  string   `json:"beta"`
+			Gamma string   `json:"gamma"`
+			Delta string   `json:"delta"`
 			IC    []string `json:"ic"`
 		} `json:"vk_soroban"`
 		Proofs []struct {
@@ -106,8 +113,24 @@ func TestParityFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	gvk := vk.(*gbls.VerifyingKey)
-	if a := gvk.G1.Alpha.RawBytes(); hex.EncodeToString(a[:]) != f.VkSoroban.Alpha || len(f.VkSoroban.IC) != len(gvk.G1.K) {
-		t.Fatal("the file's VK is not the development key: regenerate it with cmd/fixtures")
+	alpha, beta, gamma, delta := gvk.G1.Alpha.RawBytes(), gvk.G2.Beta.RawBytes(), gvk.G2.Gamma.RawBytes(), gvk.G2.Delta.RawBytes()
+	want := map[string][2]string{
+		"alpha": {hex.EncodeToString(alpha[:]), f.VkSoroban.Alpha},
+		"beta":  {hex.EncodeToString(beta[:]), f.VkSoroban.Beta},
+		"gamma": {hex.EncodeToString(gamma[:]), f.VkSoroban.Gamma},
+		"delta": {hex.EncodeToString(delta[:]), f.VkSoroban.Delta},
+	}
+	if len(f.VkSoroban.IC) != len(gvk.G1.K) {
+		t.Fatalf("the file's VK has %d IC points, the development key %d: regenerate it with cmd/fixtures", len(f.VkSoroban.IC), len(gvk.G1.K))
+	}
+	for i, k := range gvk.G1.K {
+		b := k.RawBytes()
+		want["ic["+strconv.Itoa(i)+"]"] = [2]string{hex.EncodeToString(b[:]), f.VkSoroban.IC[i]}
+	}
+	for name, v := range want {
+		if v[0] != v[1] {
+			t.Fatalf("the file's VK %s is not the development key's: regenerate it with cmd/fixtures", name)
+		}
 	}
 
 	// Every proof verifies under it.

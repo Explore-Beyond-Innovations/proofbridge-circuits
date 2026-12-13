@@ -296,10 +296,12 @@ func TestNonCanonicalSecretRefused(t *testing.T) {
 	c0 := compiled(t)
 	r := fr.Modulus()
 	nbits := bits.GetHints()[1]
+	aliased := 0
 	alias := func(m *big.Int, in []*big.Int, out []*big.Int) error {
 		v := new(big.Int).Set(in[0])
 		if len(out) == 255 {
 			v.Add(v, r)
+			aliased++
 		}
 		for i := range out {
 			out[i].SetUint64(uint64(v.Bit(i)))
@@ -330,8 +332,12 @@ func TestNonCanonicalSecretRefused(t *testing.T) {
 		c, _ := s.Assignment()
 		c.NullifierHash = big_(n)
 		w, _ := frontend.NewWitness(c, ecc.BLS12_381.ScalarField())
+		aliased = 0
 		if c0.IsSolved(w, solver.OverrideHint(solver.GetHintID(nbits), alias)) == nil {
 			t.Errorf("%s: second nullifier from a non-canonical secret accepted", s.Name)
+		}
+		if aliased == 0 {
+			t.Fatalf("%s: the overridden hint never decomposed the secret; the test proves nothing", s.Name)
 		}
 	}
 }

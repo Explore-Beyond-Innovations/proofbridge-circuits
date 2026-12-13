@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/consensys/gnark"
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/backend/groth16"
 	"github.com/consensys/gnark/constraint"
@@ -48,6 +49,7 @@ func (s *seeded) Read(p []byte) (int, error) {
 var setupMu sync.Mutex
 
 // DevSetup runs the Groth16 setup with its toxic waste drawn from seed (gnark samples it from crypto/rand.Reader).
+// It swaps the process-wide crypto/rand.Reader, so nothing else may read crypto/rand while it runs.
 func DevSetup(ccs constraint.ConstraintSystem, seed string) (groth16.ProvingKey, groth16.VerifyingKey, error) {
 	setupMu.Lock()
 	defer setupMu.Unlock()
@@ -72,7 +74,7 @@ func DevKeys() (constraint.ConstraintSystem, groth16.ProvingKey, groth16.Verifyi
 	if _, err := ccs.WriteTo(&cb); err != nil {
 		return nil, nil, nil, err
 	}
-	id := sha256.Sum256(append(cb.Bytes(), DevSeed...))
+	id := sha256.Sum256(append(append(cb.Bytes(), DevSeed...), gnark.Version.String()...))
 	dir, _ := os.UserCacheDir()
 	path := filepath.Join(dir, "proofbridge-events-groth16", hex.EncodeToString(id[:8]))
 	pk, vk := groth16.NewProvingKey(ecc.BLS12_381), groth16.NewVerifyingKey(ecc.BLS12_381)

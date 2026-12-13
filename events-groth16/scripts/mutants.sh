@@ -37,7 +37,7 @@ if "bits.OmitModulusCheck" in s:
     s = s.replace('import (\n', 'import (\n\t"github.com/consensys/gnark/std/math/bits"\n', 1)
 open(p, "w").write(s)
 EOF
-  if (cd "$scratch/m" && go test -count=1 -run 'TestValid|TestFalse|TestParity|TestForged|TestNonCanonical' . >"$scratch/log" 2>&1); then
+  if (cd "$scratch/m" && go test -count=1 -run 'TestValid|TestFalse|TestForged|TestNonCanonical' . >"$scratch/log" 2>&1); then
     echo "SURVIVED: $name"; survived=$((survived + 1))
   else
     echo "killed:   $name ($(grep -m1 -E 'false statement|refused|differs|FAIL|error' "$scratch/log" | sed 's/^ *//' | cut -c1-90))"
