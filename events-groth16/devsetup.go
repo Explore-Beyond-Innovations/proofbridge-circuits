@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"sort"
+	"strings"
 	"sync"
 
-	"github.com/consensys/gnark"
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/backend/groth16"
 	"github.com/consensys/gnark/constraint"
@@ -74,7 +76,7 @@ func DevKeys() (constraint.ConstraintSystem, groth16.ProvingKey, groth16.Verifyi
 	if _, err := ccs.WriteTo(&cb); err != nil {
 		return nil, nil, nil, err
 	}
-	id := sha256.Sum256(append(append(cb.Bytes(), DevSeed...), gnark.Version.String()...))
+	id := sha256.Sum256(append(append(cb.Bytes(), DevSeed...), gnarkVersions()...))
 	dir, _ := os.UserCacheDir()
 	path := filepath.Join(dir, "proofbridge-events-groth16", hex.EncodeToString(id[:8]))
 	pk, vk := groth16.NewProvingKey(ecc.BLS12_381), groth16.NewVerifyingKey(ecc.BLS12_381)
@@ -90,6 +92,29 @@ func DevKeys() (constraint.ConstraintSystem, groth16.ProvingKey, groth16.Verifyi
 		writeKey(path+".vk", vk)
 	}
 	return ccs, pk, vk, nil
+}
+
+// gnarkVersions lists the github.com/consensys module versions: from the build info in a binary, from go.mod in a test.
+func gnarkVersions() string {
+	var mods []string
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, d := range bi.Deps {
+			if strings.HasPrefix(d.Path, "github.com/consensys/") {
+				mods = append(mods, d.Path+"@"+d.Version)
+			}
+		}
+	}
+	if len(mods) == 0 {
+		gomod, _ := os.ReadFile("go.mod")
+		for _, line := range strings.Split(string(gomod), "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 && strings.HasPrefix(f[0], "github.com/consensys/") {
+				mods = append(mods, f[0]+"@"+f[1])
+			}
+		}
+	}
+	sort.Strings(mods)
+	return strings.Join(mods, ";")
 }
 
 func readKey(path string, k interface {
