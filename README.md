@@ -12,7 +12,7 @@ Written in [Noir](https://noir-lang.org), proven with UltraHonk ([Barretenberg](
 
 | Circuit | Folder | Status | What it proves |
 | --- | --- | --- | --- |
-| **Event** | [`events/`](events/README.md) | production, verified on both chains | a leaf is in the MMR under a given root; for deposits, also that the prover holds the trade secret |
+| **Event** | [`events-noir/`](events-noir/README.md) | production, verified on both chains | a leaf is in the MMR under a given root; for deposits, also that the prover holds the trade secret |
 | **Auth** | [`auth/`](auth/README.md) | building block, not used by any contract yet | an aggregated maker + bridger BLS12-381 signature over a settlement message |
 
 ### The event circuit, in short
@@ -32,7 +32,7 @@ Public inputs: `[nullifier_hash, order_hash, target_root, leaf_domain]`. The lea
 
 The contracts always build these public inputs themselves (the domain is a constant in the contract,
 never something the caller passes in). That is what keeps a secret-free event claim from ever being
-used to unlock funds. See [`events/README.md`](events/README.md) for the full design.
+used to unlock funds. See [`events-noir/README.md`](events-noir/README.md) for the full design.
 
 ## Toolchain
 
@@ -46,10 +46,10 @@ Moving either pin changes the verification keys, and therefore the deployed veri
 ## Build
 
 ```bash
-# compile + verification key -> events/target/{event_circuit.json, vk}
-scripts/build_circuits.sh events
+# compile + verification key -> events-noir/target/{event_circuit.json, vk}
+scripts/build_circuits.sh events-noir
 
-# also execute + prove (needs a Prover.toml) -> events/target/{proof, public_inputs}
+# also execute + prove (needs a Prover.toml) -> events-noir/target/{proof, public_inputs}
 scripts/build_circuits.sh events --prove
 ```
 
@@ -58,7 +58,7 @@ The script takes a circuit folder, or a parent folder, and builds every circuit 
 ## Tests
 
 ```bash
-cd tests/events
+cd tests/events-noir
 ./adversarial-tests.sh   # real fixtures for every domain; valid claims accepted, 17 forgeries rejected
 ./test-sdk-e2e.sh        # the SDK builds a real proof; the circuit accepts it and bb verifies it
 ```
@@ -73,7 +73,7 @@ CI (`.github/workflows/circuits.yml`) builds the event circuit, fails if it grow
 ## Who uses this
 
 - **[proofbridge-contracts](https://github.com/Explore-Beyond-Innovations/proofbridge-contracts)**:
-  `scripts/gen-verifier.sh` turns `events/target/vk` into the EVM `Verifier.sol`, and the Soroban verifier
+  `scripts/gen-verifier.sh` turns `events-noir/target/vk` into the EVM `Verifier.sol`, and the Soroban verifier
   is deployed with the same `vk`. Its CI checks out this repo's `main`, so a circuit change reaches it
   immediately.
 - **ProofBridge** (the monorepo): includes this repo as the `proof_circuits` submodule. The relayer ships
@@ -92,8 +92,8 @@ proofbridge-contracts, refresh the relayer's `event_circuit.json`, and redeploy 
 ## Layout
 
 ```
-events/                  the event circuit (src/main.nr, src/mmr.nr, README)
+events-noir/             the event circuit (src/main.nr, src/mmr.nr, README)
 auth/                    the BLS aggregate-signature circuit (+ its fixtures and input generator)
-tests/events/            fixture generator, adversarial suite, SDK end-to-end test
+tests/events-noir/       fixture generator, adversarial suite, SDK end-to-end test
 scripts/build_circuits.sh  compile, prove and write verification keys
 ```

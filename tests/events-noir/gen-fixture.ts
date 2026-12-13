@@ -18,7 +18,7 @@ const toBuf = (x: bigint) => Buffer.from(x.toString(16).padStart(64, "0"), "hex"
 const bufToBig = (b: Buffer) => BigInt("0x" + b.toString("hex"));
 const fieldMod = (x: bigint) => ((x % P) + P) % P;
 const DOMAIN = bufToBig(DOMAIN_TAG);
-const CIRCUIT = path.join(__dirname, "..", "..", "events");
+const CIRCUIT = path.join(__dirname, "..", "..", "events-noir");
 
 async function main() {
   const hasher = new Poseidon2Hasher();
