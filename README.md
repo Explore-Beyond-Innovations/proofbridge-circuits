@@ -13,6 +13,7 @@ Written in [Noir](https://noir-lang.org), proven with UltraHonk ([Barretenberg](
 | Circuit | Folder | Status | What it proves |
 | --- | --- | --- | --- |
 | **Event** | [`events-noir/`](events-noir/README.md) | production, verified on both chains | a leaf is in the MMR under a given root; for deposits, also that the prover holds the trade secret |
+| **Event (Groth16)** | `events-groth16/` | the BLS12-381 successor (gnark Groth16), verified by the contracts on main | the same statement, over BLS12-381 |
 | **Auth** | [`auth/`](auth/README.md) | building block, not used by any contract yet | an aggregated maker + bridger BLS12-381 signature over a settlement message |
 
 ### The event circuit, in short
@@ -33,6 +34,23 @@ Public inputs: `[nullifier_hash, order_hash, target_root, leaf_domain]`. The lea
 The contracts always build these public inputs themselves (the domain is a constant in the contract,
 never something the caller passes in). That is what keeps a secret-free event claim from ever being
 used to unlock funds. See [`events-noir/README.md`](events-noir/README.md) for the full design.
+
+## The production prover (`events-groth16/cmd/prover`)
+
+The relayer proves with this command (one process per proof):
+
+```bash
+prover setup --insecure-dev --out keys/                          # pk.bin + vk.json from DevSeed (insecure)
+prover check --pk keys/pk.bin --pk-sha256 <hex> --vk keys/vk.json  # proves and verifies a one-leaf claim
+prover prove --pk keys/pk.bin --pk-sha256 <hex> --vk keys/vk.json < witness.json
+```
+
+`prove` reads the witness as JSON (the four public inputs plus the MMR hints, `proofbridge-mmr`'s `leanInputs`)
+and writes `{"proof":"0x…","publicInputs":[…]}`: the 384-byte `A ‖ B ‖ C` proof both chains take and
+`[nullifier_hash, order_hash, target_root, leaf_domain]`. It refuses a proving key off its sha256 pin (exit 3), a
+non-canonical input, an unsatisfiable witness, and a proof that does not verify under `vk.json` (exit 1). The
+development keys are insecure until the phase 2 ceremony: testnet and local only. `cmd/pbprove` stays the test
+prover the contracts' tests call.
 
 ## Toolchain
 
