@@ -7,6 +7,7 @@ on:
       - "auth/**"
       - "events/**"
       - "tests/**"
+      - "events-groth16/**"
       - "scripts/build_circuits.sh"
       - ".github/workflows/circuits.yml"
   pull_request:
@@ -17,6 +18,32 @@ permissions:
   contents: read
 
 jobs:
+  events-groth16:
+    name: events-groth16 — gnark circuit, prover, parity file
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: events-groth16/go.mod
+          cache: false
+      # The parity file lives in the contracts repo, beside this checkout in the monorepo layout; pinned to the commit that last wrote it.
+      - name: Checkout proofbridge-contracts
+        uses: actions/checkout@v4
+        with:
+          repository: Explore-Beyond-Innovations/proofbridge-contracts
+          ref: 9000073c850a625caa8616a94b32c6740f299660
+          path: contracts
+      - name: Link contracts at monorepo-relative path
+        run: ln -sfn "$GITHUB_WORKSPACE/contracts" "$(dirname "$GITHUB_WORKSPACE")/contracts"
+      - name: vet + test
+        working-directory: events-groth16
+        env:
+          PB_PARITY_REQUIRED: "1"
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
   event-circuit:
     name: Event circuit — gates + soundness
     runs-on: ubuntu-latest
