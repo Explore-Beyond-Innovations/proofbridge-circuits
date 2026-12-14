@@ -48,10 +48,14 @@ func (s *seeded) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-var setupMu sync.Mutex
+// setupMu: DevSetup holds it for writing while crypto/rand.Reader is seeded; ProveJSON holds it for reading.
+var setupMu sync.RWMutex
+
+var systemRand = rand.Reader
 
 // DevSetup runs the Groth16 setup with its toxic waste drawn from seed (gnark samples it from crypto/rand.Reader).
-// It swaps the process-wide crypto/rand.Reader, so nothing else may read crypto/rand while it runs.
+// It swaps the process-wide crypto/rand.Reader: ProveJSON waits it out, but other crypto/rand users in the
+// process are not covered, so run it only in a process that does nothing else (setup, fixtures, tests).
 func DevSetup(ccs constraint.ConstraintSystem, seed string) (groth16.ProvingKey, groth16.VerifyingKey, error) {
 	setupMu.Lock()
 	defer setupMu.Unlock()

@@ -35,7 +35,7 @@ func keyFlags(fs *flag.FlagSet) (*string, *string, *string) {
 }
 
 func load(pk, pin, vk string) *events.Keys {
-	if pk == "" || vk == "" {
+	if pk == "" || pin == "" || vk == "" {
 		fail(2, "--pk, --pk-sha256 and --vk are required")
 	}
 	k, err := events.LoadKeys(pk, pin, vk)
