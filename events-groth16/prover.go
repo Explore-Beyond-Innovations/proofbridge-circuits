@@ -2,6 +2,7 @@ package events
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -80,7 +81,7 @@ func parseField(name, s string) (*big.Int, error) {
 		v, ok = v.SetString(s, 10)
 	}
 	if !ok || v.Sign() < 0 {
-		return nil, fmt.Errorf("%s is not a number: %q", name, s)
+		return nil, fmt.Errorf("%s is not a number", name)
 	}
 	if v.Cmp(fr.Modulus()) >= 0 {
 		return nil, fmt.Errorf("%s is not below r", name)
@@ -292,6 +293,11 @@ func LoadKeys(pkPath, pkPin, vkPath string) (*Keys, error) {
 
 // ProveJSON proves a witness and checks the proof under the VK before returning it.
 func (k *Keys) ProveJSON(w *WitnessJSON) (*ProofJSON, error) {
+	setupMu.RLock()
+	defer setupMu.RUnlock()
+	if rand.Reader != systemRand {
+		return nil, errors.New("crypto/rand.Reader is not the system source; refusing to prove")
+	}
 	a, pub, err := w.Assignment()
 	if err != nil {
 		return nil, err

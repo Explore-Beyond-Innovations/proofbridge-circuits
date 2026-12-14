@@ -2,14 +2,17 @@ package events
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -249,21 +252,89 @@ func TestProverRefusesAProvingKeyOfAnotherSetup(t *testing.T) {
 
 func TestProverRefusesMalformedWitnesses(t *testing.T) {
 	k := loadDev(t)
-	r := "0x" + fr.Modulus().Text(16)
-	cases := map[string]func(w *WitnessJSON){
-		"non-canonical order hash": func(w *WitnessJSON) { w.OrderHash = r },
-		"non-canonical sibling":    func(w *WitnessJSON) { w.Siblings[0] = r },
-		"leaf index past 32 bits":  func(w *WitnessJSON) { w.LeafIndex = "4294967296" },
-		"missing target root":      func(w *WitnessJSON) { w.TargetRoot = "" },
-		"not a number":             func(w *WitnessJSON) { w.Width = "one" },
-		"33 peaks":                 func(w *WitnessJSON) { w.Peaks = append(w.Peaks, "0") },
+	plusR := func(h string) string {
+		v, _ := new(big.Int).SetString(h, 0)
+		return "0x" + v.Add(v, fr.Modulus()).Text(16)
 	}
-	for name, mutate := range cases {
+	plus32 := func(d string) string {
+		v, _ := new(big.Int).SetString(d, 0)
+		return v.Add(v, big.NewInt(1<<32)).String()
+	}
+	// each value reduces to the valid one mod r (or is in range for the circuit), so only the parser can refuse it
+	cases := map[string]struct {
+		mutate func(w *WitnessJSON)
+		want   string
+	}{
+		"order hash plus r":      {func(w *WitnessJSON) { w.OrderHash = plusR(w.OrderHash) }, "order_hash is not below r"},
+		"sibling plus r":         {func(w *WitnessJSON) { w.Siblings[0] = plusR(w.Siblings[0]) }, "siblings[0] is not below r"},
+		"leaf index plus 2^32":   {func(w *WitnessJSON) { w.LeafIndex = plus32(w.LeafIndex) }, "leaf_index does not fit 32 bits"},
+		"parent index plus 2^32": {func(w *WitnessJSON) { w.ParentIndex[0] = plus32(w.ParentIndex[0]) }, "parent_index[0] does not fit 32 bits"},
+		"missing target root":    {func(w *WitnessJSON) { w.TargetRoot = "" }, "target_root is missing"},
+		"not a number":           {func(w *WitnessJSON) { w.Width = "one" }, "width is not a number"},
+		"33 peaks":               {func(w *WitnessJSON) { w.Peaks = append(make([]string, P), "0") }, "longer than 32"},
+	}
+	for name, c := range cases {
 		w := witnessOf(SampleStatements()[0])
-		mutate(w)
-		if _, err := k.ProveJSON(w); err == nil {
-			t.Fatalf("%s: proven", name)
+		c.mutate(w)
+		if _, err := k.ProveJSON(w); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: want %q, got %v", name, c.want, err)
 		}
+	}
+}
+
+// A malformed secret is refused without the error repeating it (the relayer logs stderr).
+func TestProverErrorsDoNotEchoTheSecret(t *testing.T) {
+	k := loadDev(t)
+	w := witnessOf(SampleStatements()[0])
+	near := w.Secret[:len(w.Secret)-4] + " " + w.Secret[len(w.Secret)-4:]
+	w.Secret = near
+	_, err := k.ProveJSON(w)
+	if err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("a malformed secret: %v", err)
+	}
+	if strings.Contains(err.Error(), near) || strings.Contains(err.Error(), near[2:12]) {
+		t.Fatalf("the error repeats the secret: %v", err)
+	}
+}
+
+// A proof never runs on the seeded source: ProveJSON waits out a dev setup, and refuses a swapped reader.
+func TestProverNeverProvesOnTheSeededSource(t *testing.T) {
+	k := loadDev(t)
+	ccs, err := Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, _, err := DevSetup(ccs, DevSeed+" concurrent"); err != nil {
+			t.Error(err)
+		}
+	}()
+	for setupMu.TryRLock() {
+		setupMu.RUnlock()
+		select {
+		case <-done:
+			t.Fatal("setup finished before the test saw it start")
+		default:
+			runtime.Gosched()
+		}
+	}
+	if _, err := k.ProveJSON(CheckWitness()); err != nil {
+		t.Fatalf("prove after setup: %v", err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("ProveJSON ran while the dev setup held the seeded source")
+	}
+
+	old := rand.Reader
+	rand.Reader = &seeded{}
+	_, err = k.ProveJSON(CheckWitness())
+	rand.Reader = old
+	if err == nil || !strings.Contains(err.Error(), "system source") {
+		t.Fatalf("a swapped crypto/rand.Reader: %v", err)
 	}
 }
 
@@ -309,6 +380,9 @@ func TestProverCommand(t *testing.T) {
 	wrong := []string{"--pk", pk, "--pk-sha256", strings.Repeat("ab", 32), "--vk", vk}
 	if _, errs, code := run(wj, append([]string{"prove"}, wrong...)...); code != 3 || !strings.Contains(errs, "pin") {
 		t.Fatalf("a wrong key pin: exit %d %s", code, errs)
+	}
+	if _, _, code := run(wj, "prove", "--pk", pk, "--vk", vk); code != 2 {
+		t.Fatalf("no --pk-sha256: exit %d, want 2", code)
 	}
 	if _, _, code := run([]byte(`{"nullifier_hash":"0","extra":1}`), append([]string{"prove"}, keys...)...); code != 1 {
 		t.Fatalf("an unknown witness field: exit %d", code)
