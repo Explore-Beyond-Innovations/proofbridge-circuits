@@ -24,6 +24,7 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 	"github.com/consensys/gnark/backend/groth16"
 	gbls "github.com/consensys/gnark/backend/groth16/bls12-381"
+	"github.com/consensys/gnark/backend/witness"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 
@@ -101,7 +102,7 @@ func main() {
 	fmt.Printf("constraints=%d compile_ms=%d setup_ms=%d pk_bytes=%d vk_bytes=%d gomaxprocs=%d\n",
 		ccs.GetNbConstraints(), compileMs, setupMs, pkBuf.Len(), vkBuf.Len(), runtime.GOMAXPROCS(0))
 
-	var proofs []map[string]any
+	var proofs, negatives []map[string]any
 	for _, s := range events.SampleStatements() {
 		a, err := s.Assignment()
 		must(err)
@@ -120,9 +121,35 @@ func main() {
 		for _, e := range s.Public() {
 			pubs = append(pubs, frHex(e))
 		}
+		// The same proof against another prev_root must not verify: a real older root of the same tree, and zero.
+		for _, bad := range []struct {
+			name string
+			root fr.Element
+		}{{"another-real-prev-root", events.SamplePrevRootAt(2)}, {"zero-prev-root", fr.Element{}}} {
+			in := s.Public()
+			in[4] = bad.root
+			bw, err := witness.New(ecc.BLS12_381.ScalarField())
+			must(err)
+			vals := make(chan any, len(in))
+			for _, e := range in {
+				vals <- e
+			}
+			close(vals)
+			must(bw.Fill(len(in), 0, vals))
+			if groth16.Verify(proof, vk, bw) == nil {
+				panic("a proof verified against a prev_root it was not made for")
+			}
+			var bp []string
+			for _, e := range in {
+				bp = append(bp, frHex(e))
+			}
+			negatives = append(negatives, map[string]any{
+				"name": s.Name + "/" + bad.name, "public_inputs": bp, "proof": hex.EncodeToString(raw), "verifies": false,
+			})
+		}
 		fmt.Printf("case=%s domain=%d prove_ms=%d proof_bytes=%d\n", s.Name, s.LeafDomain, proveMs, len(raw))
 		proofs = append(proofs, map[string]any{
-			"name": s.Name, "leaf_domain": s.LeafDomain, "public_inputs": pubs,
+			"name": s.Name, "leaf_domain": s.LeafDomain, "public_inputs": pubs, "prev_width": s.Link.PrevWidth,
 			"proof": hex.EncodeToString(raw), "proof_eip2537": hex.EncodeToString(eip), "prove_ms": proveMs,
 		})
 	}
@@ -150,7 +177,7 @@ func main() {
 			"alpha": g1Raw(gvk.G1.Alpha), "beta": g2Raw(gvk.G2.Beta), "gamma": g2Raw(gvk.G2.Gamma),
 			"delta": g2Raw(gvk.G2.Delta), "ic": ic,
 		},
-		"proofs": proofs, "poseidon2_vectors": vectors,
+		"proofs": proofs, "link_negatives": negatives, "poseidon2_vectors": vectors,
 	}
 	for k, v := range mmrSections(*ordersPath) {
 		out[k] = v
@@ -163,6 +190,7 @@ func main() {
 		"generator":    "proof_circuits/events-groth16/cmd/fixtures",
 		"leafEncoding": "leaf = poseidon2(orderHash mod r, domain); the tree node is poseidon2(leafIndex, leaf); root = hash_3(DOMAIN_TAG, size, fold(peaks))",
 		"nullifiers":   "domain 1 (the bridger's) = poseidon2(secret[0:16] || 0^16, orderHash mod r); domain 0 (the maker's) = poseidon2(orderHash mod r, 0^16 || secret[16:32])",
+		"publicInputs": "[nullifier_hash, order_hash mod r, target_root, leaf_domain, prev_root]; prev_root is the same tree's root at proofs[].prev_width entries, and the claimed entry came after it",
 		"encoding":     "proofs[].proof and vk_soroban are raw hex (no 0x); every MMR, leaf, nullifier and canonicality value is 0x-prefixed 32-byte big-endian hex",
 		"domains":      map[string]int{"ORDER": 0, "AD": 1, "CANCEL": 2, "SETTLED": 3, "REGISTERED": 4, "FORFEIT": 5},
 		"source":       "leaf digests and nullifiers derive from order-hash-v2.json; appendRoots from keccak256(\"order-k\")",

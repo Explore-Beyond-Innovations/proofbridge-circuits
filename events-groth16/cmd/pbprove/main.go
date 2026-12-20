@@ -2,8 +2,12 @@
 // development keys (insecure until the ceremony). Output is ABI-encoded hex on stdout, like the Noir scripts it replaces.
 //
 //	pbprove nullifiers <orderHash> [secret]  -> (bytes32 domain-0 nullifier (the maker's, unlocking on the order chain), bytes32 domain-1 nullifier (the bridger's), bytes32 secret)
-//	pbprove deposit <nullifier> <orderHash> <isAd> <secret> <orderHash...>  -> (bytes proof, bytes32[] publicInputs)
-//	pbprove event <domain> <subject>                                -> (bytes proof, bytes32[] publicInputs)
+//	pbprove deposit [--prev N] <nullifier> <orderHash> <isAd> <secret> <orderHash...>  -> (bytes proof, bytes32[] publicInputs)
+//	pbprove event [--prev N] <domain> <subject>                                -> (bytes proof, bytes32[] publicInputs)
+//
+// The five public inputs are [nullifier, orderHash, targetRoot, leafDomain, prevRoot]. prevRoot is the tree's root when
+// it held N entries (--prev; default: every entry before the claimed one). N must be at least 1 and the claimed entry
+// must come after it, so the claimed entry can never be a tree's first.
 package main
 
 import (
@@ -68,13 +72,13 @@ func pad32(n int) []byte {
 }
 
 // abiProof is abi.encode(bytes proof, bytes32[] inputs).
-func abiProof(proof []byte, inputs [4]fr.Element) string {
+func abiProof(proof []byte, inputs [events.NPublic]fr.Element) string {
 	plen := (len(proof) + 31) / 32 * 32
 	out := append(pad32(64), pad32(64+32+plen)...)
 	out = append(out, pad32(len(proof))...)
 	out = append(out, proof...)
 	out = append(out, make([]byte, plen-len(proof))...)
-	out = append(out, pad32(4)...)
+	out = append(out, pad32(len(inputs))...)
 	for _, e := range inputs {
 		out = append(out, w32(e)...)
 	}
@@ -105,6 +109,30 @@ func prove(s events.Statement) string {
 	return abiProof(p.(*gbls.Proof).MarshalSolidity(), s.Public())
 }
 
+// prevFlag strips a leading `--prev N` (0 = not given).
+func prevFlag(args []string) (uint64, []string) {
+	if len(args) >= 2 && args[0] == "--prev" {
+		n, err := strconv.ParseUint(args[1], 10, 31)
+		if err != nil || n == 0 {
+			fail("--prev must be a width of at least 1")
+		}
+		return n, args[2:]
+	}
+	return 0, args
+}
+
+// linked fills the statement's link from width prev (0 = the width just before the claimed entry, number k from 1).
+func linked(s events.Statement, tree *events.MMR, prev, k uint64) events.Statement {
+	if prev == 0 {
+		prev = k - 1
+	}
+	if prev == 0 || prev >= k {
+		fail("the link needs 1 <= prev < the claimed entry's number (prev=%d, entry=%d)", prev, k)
+	}
+	s.PrevRoot, s.Link = tree.RootAt(prev), tree.Link(prev)
+	return s
+}
+
 func main() {
 	logger.Disable() // stdout carries only the ABI-encoded result
 	if len(os.Args) < 2 {
@@ -126,8 +154,9 @@ func main() {
 		d0, d1 := events.Nullifier(secret, oh, 0), events.Nullifier(secret, oh, 1)
 		fmt.Print("0x" + hex.EncodeToString(append(append(w32(d0), w32(d1)...), w32(secret)...)))
 	case "deposit":
+		prev, args := prevFlag(args)
 		if len(args) < 5 {
-			fail("deposit <nullifier> <orderHash> <isAd> <secret> <orderHash...>")
+			fail("deposit [--prev N] <nullifier> <orderHash> <isAd> <secret> <orderHash...>")
 		}
 		isAd, err := strconv.ParseBool(args[2])
 		if err != nil {
@@ -139,25 +168,26 @@ func main() {
 		}
 		oh := modR(args[1])
 		tree := events.NewMMR(events.DomainTag())
-		var li uint64
+		var li, k uint64
 		found := false
-		for _, l := range args[4:] {
+		for n, l := range args[4:] {
 			x := modR(l)
 			i := tree.Append(events.Hash(x, fr.NewElement(dom)))
 			if x.Equal(&oh) && !found {
-				li, found = i, true
+				li, k, found = i, uint64(n)+1, true
 			}
 		}
 		if !found {
 			fail("order hash not among the leaves")
 		}
-		fmt.Print(prove(events.Statement{
+		fmt.Print(prove(linked(events.Statement{
 			NullifierHash: canonical(args[0]), OrderHash: oh, TargetRoot: tree.Root(), LeafDomain: dom,
 			Secret: canonical(args[3]), Proof: tree.Prove(li),
-		}))
+		}, tree, prev, k)))
 	case "event":
+		prev, args := prevFlag(args)
 		if len(args) != 2 {
-			fail("event <domain> <subject>")
+			fail("event [--prev N] <domain> <subject>")
 		}
 		dom, err := strconv.ParseUint(args[0], 10, 32)
 		if err != nil || dom < 2 {
@@ -168,7 +198,7 @@ func main() {
 		tree.Append(events.Hash(s, fr.NewElement(0)))
 		tree.Append(events.Hash(s, fr.NewElement(1)))
 		li := tree.Append(events.Hash(s, fr.NewElement(dom)))
-		fmt.Print(prove(events.Statement{OrderHash: s, TargetRoot: tree.Root(), LeafDomain: dom, Proof: tree.Prove(li)}))
+		fmt.Print(prove(linked(events.Statement{OrderHash: s, TargetRoot: tree.Root(), LeafDomain: dom, Proof: tree.Prove(li)}, tree, prev, 3)))
 	default:
 		fail("unknown subcommand %q", os.Args[1])
 	}

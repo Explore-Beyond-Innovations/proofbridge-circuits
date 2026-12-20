@@ -16,6 +16,51 @@ type Statement struct {
 	LeafDomain    uint64
 	Secret        fr.Element
 	Proof         InclusionProof
+	PrevRoot      fr.Element
+	Link          LinkProof
+}
+
+// LinkProof is the hint set tying a root at PrevWidth to the same tree at its current width.
+type LinkProof struct {
+	PrevWidth       uint64
+	OldPk, NewPk, R [H]fr.Element
+	FirstNew        fr.Element
+}
+
+func peaksByHeight(m *MMR, w uint64) (out [H]fr.Element) {
+	var start uint64
+	for h := H - 1; h >= 0; h-- {
+		if w>>h&1 == 1 {
+			out[h] = m.node(SizeOf(start) + (1 << (h + 1)) - 1)
+			start += 1 << h
+		}
+	}
+	return out
+}
+
+// RootAt is the tree's root when it had w entries.
+func (m *MMR) RootAt(w uint64) fr.Element {
+	old := &MMR{Width: w, nodes: m.nodes, domainTag: m.domainTag}
+	return old.Root()
+}
+
+// Link builds the hints from the root at width prev (0 = none) to the current one.
+func (m *MMR) Link(prev uint64) LinkProof {
+	l := LinkProof{PrevWidth: prev, OldPk: peaksByHeight(m, prev), NewPk: peaksByHeight(m, m.Width)}
+	if prev >= m.Width {
+		return l
+	}
+	l.FirstNew = m.node(leafIndexOf(prev + 1))
+	for h := 0; h < H; h++ {
+		if (prev^m.Width)>>(h+1) == 0 {
+			break // h is the top differing bit: the climb ends here
+		}
+		if prev>>h&1 == 0 {
+			right := prev>>(h+1)<<(h+1) + 1<<h
+			l.R[h] = m.node(SizeOf(right) + (1 << (h + 1)) - 1)
+		}
+	}
+	return l
 }
 
 // SplitSecret mirrors utils.nr: a = high 16 bytes in place, b = low 16 bytes.
@@ -41,9 +86,9 @@ func Nullifier(secret, orderHash fr.Element, domain uint64) fr.Element {
 	}
 }
 
-// Public returns [nullifier_hash, order_hash, target_root, leaf_domain].
-func (s *Statement) Public() [4]fr.Element {
-	return [4]fr.Element{s.NullifierHash, s.OrderHash, s.TargetRoot, frU64(s.LeafDomain)}
+// Public returns [nullifier_hash, order_hash, target_root, leaf_domain, prev_root].
+func (s *Statement) Public() [NPublic]fr.Element {
+	return [NPublic]fr.Element{s.NullifierHash, s.OrderHash, s.TargetRoot, frU64(s.LeafDomain), s.PrevRoot}
 }
 
 func big_(e fr.Element) *big.Int { return e.BigInt(new(big.Int)) }
@@ -65,6 +110,12 @@ func (s *Statement) Assignment() (*Circuit, error) {
 		PathLen:       len(p.Siblings),
 		PeaksLen:      len(p.Peaks),
 		ChosenPeak:    p.ChosenPeak,
+		PrevRoot:      big_(s.PrevRoot),
+		PrevWidth:     s.Link.PrevWidth,
+		FirstNew:      big_(s.Link.FirstNew),
+	}
+	for h := 0; h < H; h++ {
+		c.OldPk[h], c.NewPk[h], c.NewRight[h] = big_(s.Link.OldPk[h]), big_(s.Link.NewPk[h]), big_(s.Link.R[h])
 	}
 	for i := 0; i < D; i++ {
 		c.Siblings[i], c.SibIsLeft[i], c.ParentIdx[i] = 0, 0, 0
@@ -115,9 +166,19 @@ func SampleStatements() []Statement {
 				out = append(out, Statement{
 					Name: names[want], NullifierHash: Nullifier(secret, p.oh, p.dom), OrderHash: p.oh,
 					TargetRoot: root, LeafDomain: p.dom, Secret: secret, Proof: tree.Prove(p.li),
+					PrevRoot: tree.RootAt(1), Link: tree.Link(1),
 				})
 			}
 		}
 	}
 	return out
+}
+
+// SamplePrevRootAt is the sample tree's root when it held w entries (the samples link from w = 1).
+func SamplePrevRootAt(w uint64) fr.Element {
+	tree := NewMMR(DomainTag())
+	for k := uint64(0); k < w; k++ {
+		tree.Append(Hash(KeccakModR([]byte(fmt.Sprintf("order-%d", k))), frU64(k%6)))
+	}
+	return tree.Root()
 }

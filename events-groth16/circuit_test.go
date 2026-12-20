@@ -64,7 +64,7 @@ func TestNoCommitments(t *testing.T) {
 	if n := c.GetCommitments(); n != nil && len(n.CommitmentIndexes()) != 0 {
 		t.Fatalf("circuit has %d commitments; the verifiers are plain Groth16", len(n.CommitmentIndexes()))
 	}
-	if c.GetNbPublicVariables() != 5 { // the constant one + 4 public inputs
+	if c.GetNbPublicVariables() != NPublic+1 { // the constant one + 5 public inputs
 		t.Fatalf("public variables = %d", c.GetNbPublicVariables())
 	}
 	t.Logf("constraints=%d", c.GetNbConstraints())
@@ -107,7 +107,8 @@ func TestParityWithArkworks(t *testing.T) {
 	}
 	for i, p := range v.Proofs {
 		pub := stmts[i].Public()
-		for j := range pub {
+		for j := range p.Public { // the arkworks prototype predates the link: its four inputs are the first four
+
 			if want := hexFr(t, p.Public[j]); !pub[j].Equal(&want) {
 				t.Fatalf("%s public input %d differs from the arkworks prototype", p.Name, j)
 			}
