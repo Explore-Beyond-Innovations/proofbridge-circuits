@@ -380,12 +380,11 @@ func WitnessOf(s Statement) *WitnessJSON {
 	return w
 }
 
-// CheckWitness is a SETTLED event claim on a two-leaf tree, linked from the one-leaf root (the smallest claim the
-// link admits: x holds an entry, the claimed entry came after it): what `prover check` proves at boot.
+// CheckWitness is a SETTLED event claim on the entry right after the genesis entry, linked from the genesis root (the
+// smallest claim the link admits: x holds an entry, the claimed entry came after it): what `prover check` proves at boot.
 func CheckWitness() *WitnessJSON {
 	oh := KeccakModR([]byte("proofbridge prover check"))
-	m := NewMMR(DomainTag())
-	m.Append(Hash(oh, frU64(0)))
+	m := NewGenesisMMR()
 	li := m.Append(Hash(oh, frU64(3)))
 	return WitnessOf(Statement{
 		OrderHash: oh, TargetRoot: m.Root(), LeafDomain: 3, Proof: m.Prove(li), PrevRoot: m.RootAt(1), Link: m.Link(1),

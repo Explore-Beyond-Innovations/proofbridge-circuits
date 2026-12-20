@@ -105,10 +105,19 @@ func TestParityWithArkworks(t *testing.T) {
 			t.Fatalf("poseidon2 vector %d differs", i)
 		}
 	}
+	// The arkworks prototype predates the link and the genesis entry: its four inputs are the first four, and its
+	// root is of the same 1,000 entries with no genesis entry first. Nullifier, order hash and domain still match the
+	// samples; the root is rebuilt here on that genesis-free tree.
+	bare := NewMMR(DomainTag())
+	for k := uint64(0); k < 1000; k++ {
+		oh, dom := sampleLeaf(k)
+		bare.Append(Hash(oh, frU64(dom)))
+	}
+	bareRoot := bare.Root()
 	for i, p := range v.Proofs {
 		pub := stmts[i].Public()
-		for j := range p.Public { // the arkworks prototype predates the link: its four inputs are the first four
-
+		pub[2] = bareRoot
+		for j := range p.Public {
 			if want := hexFr(t, p.Public[j]); !pub[j].Equal(&want) {
 				t.Fatalf("%s public input %d differs from the arkworks prototype", p.Name, j)
 			}
@@ -118,7 +127,7 @@ func TestParityWithArkworks(t *testing.T) {
 
 func TestValidStatementsSolve(t *testing.T) {
 	compiled(t)
-	if len(stmts) != 3 {
+	if len(stmts) != 5 {
 		t.Fatalf("statements = %d", len(stmts))
 	}
 	for _, s := range stmts {

@@ -125,7 +125,7 @@ func main() {
 		for _, bad := range []struct {
 			name string
 			root fr.Element
-		}{{"another-real-prev-root", events.SamplePrevRootAt(2)}, {"zero-prev-root", fr.Element{}}} {
+		}{{"another-real-prev-root", events.SamplePrevRootAt(s.Link.PrevWidth + 1)}, {"zero-prev-root", fr.Element{}}} {
 			in := s.Public()
 			in[4] = bad.root
 			bw, err := witness.New(ecc.BLS12_381.ScalarField())
@@ -150,10 +150,12 @@ func main() {
 		fmt.Printf("case=%s domain=%d prove_ms=%d proof_bytes=%d\n", s.Name, s.LeafDomain, proveMs, len(raw))
 		proofs = append(proofs, map[string]any{
 			"name": s.Name, "leaf_domain": s.LeafDomain, "public_inputs": pubs, "prev_width": s.Link.PrevWidth,
+			"width": s.Proof.Width, "links_to": s.LinksTo,
 			"proof": hex.EncodeToString(raw), "proof_eip2537": hex.EncodeToString(eip), "prove_ms": proveMs,
 		})
 	}
 
+	genesisOh := events.GenesisOrderHash()
 	var ic []string
 	for _, k := range gvk.G1.K {
 		ic = append(ic, g1Raw(k))
@@ -178,6 +180,8 @@ func main() {
 			"delta": g2Raw(gvk.G2.Delta), "ic": ic,
 		},
 		"proofs": proofs, "link_negatives": negatives, "poseidon2_vectors": vectors,
+		"genesis_root": frHex(events.GenesisRoot()), "genesis_order_hash": hex.EncodeToString(genesisOh[:]),
+		"genesis_side": events.GenesisSide, "genesis_leaf": frHex(events.GenesisLeaf()),
 	}
 	for k, v := range mmrSections(*ordersPath) {
 		out[k] = v
@@ -186,14 +190,17 @@ func main() {
 		"spec": "ProofBridge parity vectors on BLS12-381: the events circuit's VK and proofs (gnark Groth16), Poseidon2 t=4 " +
 			"(CAP-75 constants), leaves, MMR roots and proofs, nullifiers and the canonicality rows. One file, read by the " +
 			"prover's tests, forge, Soroban and (from B1) proofbridge_mmr.",
-		"domainTag":    frHex(events.DomainTag()),
-		"generator":    "proof_circuits/events-groth16/cmd/fixtures",
-		"leafEncoding": "leaf = poseidon2(orderHash mod r, domain); the tree node is poseidon2(leafIndex, leaf); root = hash_3(DOMAIN_TAG, size, fold(peaks))",
-		"nullifiers":   "domain 1 (the bridger's) = poseidon2(secret[0:16] || 0^16, orderHash mod r); domain 0 (the maker's) = poseidon2(orderHash mod r, 0^16 || secret[16:32])",
-		"publicInputs": "[nullifier_hash, order_hash mod r, target_root, leaf_domain, prev_root]; prev_root is the same tree's root at proofs[].prev_width entries, and the claimed entry came after it",
-		"encoding":     "proofs[].proof and vk_soroban are raw hex (no 0x); every MMR, leaf, nullifier and canonicality value is 0x-prefixed 32-byte big-endian hex",
-		"domains":      map[string]int{"ORDER": 0, "AD": 1, "CANCEL": 2, "SETTLED": 3, "REGISTERED": 4, "FORFEIT": 5},
-		"source":       "leaf digests and nullifiers derive from order-hash-v2.json; appendRoots from keccak256(\"order-k\")",
+		"domainTag":        frHex(events.DomainTag()),
+		"generator":        "proof_circuits/events-groth16/cmd/fixtures",
+		"leafEncoding":     "leaf = poseidon2(orderHash mod r, domain); the tree node is poseidon2(leafIndex, leaf); root = hash_3(DOMAIN_TAG, size, fold(peaks))",
+		"nullifiers":       "domain 1 (the bridger's) = poseidon2(secret[0:16] || 0^16, orderHash mod r); domain 0 (the maker's) = poseidon2(orderHash mod r, 0^16 || secret[16:32])",
+		"publicInputs":     "[nullifier_hash, order_hash mod r, target_root, leaf_domain, prev_root]; prev_root is the same tree's root at proofs[].prev_width entries, and the claimed entry came after it",
+		"genesis":          "every on-chain tree starts with one fixed entry: order hash genesis_order_hash = keccak256(\"ProofBridge.genesis\"), side genesis_side; genesis_root is the root of that one-entry tree and is always an accepted prev_root",
+		"proofs":           "the sample tree is the genesis entry, then keccak256(\"order-k\") with domain k % 6 for k = 0..999. proofs[].width is the tree's width at target_root (public_inputs[2]); prev_width 1 is the genesis root; a row with links_to set has prev_root equal to that row's target_root, so a contract accepts it only after the named row paid",
+		"emptyTreeVectors": "appendRoots, appendCheckpoints and the MMR proof vectors are deliberately on a tree with NO genesis entry: they pin the MMR libraries' append and proof code, not what a chain's tree holds",
+		"encoding":         "proofs[].proof and vk_soroban are raw hex (no 0x); every MMR, leaf, nullifier and canonicality value is 0x-prefixed 32-byte big-endian hex",
+		"domains":          map[string]int{"ORDER": 0, "AD": 1, "CANCEL": 2, "SETTLED": 3, "REGISTERED": 4, "FORFEIT": 5},
+		"source":           "leaf digests and nullifiers derive from order-hash-v2.json; appendRoots from keccak256(\"order-k\")",
 	}
 	j, _ := json.MarshalIndent(out, "", "  ")
 	must(os.MkdirAll(filepath.Dir(*outJSON), 0o755))

@@ -1,6 +1,7 @@
 package events
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math/rand"
 	"testing"
@@ -186,5 +187,46 @@ func TestLinkSameRoot(t *testing.T) {
 	m, li := tree(13, real_)
 	if ok(t, claim(m, li, real_(12), 12, 13, m.Root())) {
 		t.Fatal("accepted: x = z")
+	}
+}
+
+// The genesis entry is what every chain's tree starts with: its root is the constant the contracts accept.
+func TestGenesisRootIsTheContractsConstant(t *testing.T) {
+	oh := GenesisOrderHash()
+	if got := hex.EncodeToString(oh[:]); got != "c0abc698162111eeaf0ade91635cc09fee14c14589a33569f3658bb050823b22" {
+		t.Fatalf("genesis order hash %s", got)
+	}
+	gr := GenesisRoot()
+	root := gr.Bytes()
+	if got := hex.EncodeToString(root[:]); got != "5fbfdbec8c629594bf300aff643a7692f34e36f10ec807d82dadd3b165e14d9f" {
+		t.Fatalf("genesis root %s", got)
+	}
+	m := NewGenesisMMR()
+	if m.Width != 1 || m.RootAt(1) != GenesisRoot() {
+		t.Fatal("the genesis tree is not one entry wide")
+	}
+}
+
+// The samples: three link from the genesis root, two link from an earlier sample's root, and every one solves.
+func TestSamplesLinkFromGenesisOrAnEarlierSample(t *testing.T) {
+	byName := map[string]Statement{}
+	fromGenesis, chained := 0, 0
+	for _, s := range SampleStatements() {
+		byName[s.Name] = s
+		if s.Link.PrevWidth == 1 {
+			if s.PrevRoot != GenesisRoot() || s.LinksTo != "" {
+				t.Fatalf("%s: prev width 1 is not the genesis root", s.Name)
+			}
+			fromGenesis++
+			continue
+		}
+		first, ok := byName[s.LinksTo]
+		if !ok || first.TargetRoot != s.PrevRoot || first.LeafDomain != s.LeafDomain || first.Proof.Width != s.Link.PrevWidth {
+			t.Fatalf("%s does not link from %q's root", s.Name, s.LinksTo)
+		}
+		chained++
+	}
+	if fromGenesis != 3 || chained != 2 {
+		t.Fatalf("%d from genesis, %d chained", fromGenesis, chained)
 	}
 }

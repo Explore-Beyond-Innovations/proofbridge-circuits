@@ -18,6 +18,8 @@ type Statement struct {
 	Proof         InclusionProof
 	PrevRoot      fr.Element
 	Link          LinkProof
+	// LinksTo names the sample whose TargetRoot is this one's PrevRoot ("" = the genesis root).
+	LinksTo string
 }
 
 // LinkProof is the hint set tying a root at PrevWidth to the same tree at its current width.
@@ -136,49 +138,53 @@ func (s *Statement) Assignment() (*Circuit, error) {
 	return c, nil
 }
 
-// SampleStatements builds a 1,000-leaf tree (domains k % 6) and claims the leaves the
-// arkworks prototype claimed: k=3 (domain 3, settled event), k=775 (domain 1, ad deposit);
-// plus k=774 (domain 0, order deposit).
-func SampleStatements() []Statement {
-	tree := NewMMR(DomainTag())
-	secret := KeccakModR([]byte("sandbox trade secret"))
-	type pick struct {
-		li  uint64
-		oh  fr.Element
-		dom uint64
-	}
-	var picks []pick
-	for k := uint64(0); k < 1000; k++ {
-		oh := KeccakModR([]byte(fmt.Sprintf("order-%d", k)))
-		dom := k % 6
-		li := tree.Append(Hash(oh, frU64(dom)))
-		if k == 3 || k == 775 || k == 774 {
-			picks = append(picks, pick{li, oh, dom})
-		}
-	}
-	root := tree.Root()
-	names := map[uint64]string{3: "event", 1: "deposit", 0: "deposit-order-side"}
-	var out []Statement
-	// Keep the prototype's order first: event, ad deposit; then the order-side deposit.
-	for _, want := range []uint64{3, 1, 0} {
-		for _, p := range picks {
-			if p.dom == want {
-				out = append(out, Statement{
-					Name: names[want], NullifierHash: Nullifier(secret, p.oh, p.dom), OrderHash: p.oh,
-					TargetRoot: root, LeafDomain: p.dom, Secret: secret, Proof: tree.Prove(p.li),
-					PrevRoot: tree.RootAt(1), Link: tree.Link(1),
-				})
-			}
-		}
-	}
-	return out
+// sampleLeaf is the sample tree's entry k (after the genesis entry): order hash keccak256("order-k"), domain k % 6.
+func sampleLeaf(k uint64) (oh fr.Element, dom uint64) {
+	return KeccakModR([]byte(fmt.Sprintf("order-%d", k))), k % 6
 }
 
-// SamplePrevRootAt is the sample tree's root when it held w entries (the samples link from w = 1).
-func SamplePrevRootAt(w uint64) fr.Element {
-	tree := NewMMR(DomainTag())
-	for k := uint64(0); k < w; k++ {
-		tree.Append(Hash(KeccakModR([]byte(fmt.Sprintf("order-%d", k))), frU64(k%6)))
+// sampleTree is the genesis entry followed by sample entries 0..n-1, so its width is n + 1; idx[k] is entry k's node.
+func sampleTree(n uint64) (tree *MMR, idx []uint64) {
+	tree = NewGenesisMMR()
+	for k := uint64(0); k < n; k++ {
+		oh, dom := sampleLeaf(k)
+		idx = append(idx, tree.Append(Hash(oh, frU64(dom))))
 	}
+	return tree, idx
+}
+
+// SampleStatements claims entries of the sample tree (the genesis entry, then 1,000 entries with domains k % 6).
+// The first three are the leaves the arkworks prototype claimed, each linked from the genesis root: k=3 (domain 3,
+// settled event) under the full tree's root, k=775 (domain 1, ad deposit) and k=774 (domain 0, order deposit) each
+// under a root the tree had shortly after that entry (widths 778 and 776). The last two are later deposits of the same domains under the
+// full tree's root, each linked from the earlier same-domain row's root: a contract pays the first, then the second.
+func SampleStatements() []Statement {
+	secret := KeccakModR([]byte("sandbox trade secret"))
+	full, fullIdx := sampleTree(1000)
+	claim := func(name string, k, width, prev uint64, linksTo string) Statement {
+		tree, idx := full, fullIdx
+		if width != full.Width {
+			tree, idx = sampleTree(width - 1)
+		}
+		oh, dom := sampleLeaf(k)
+		return Statement{
+			Name: name, OrderHash: oh, TargetRoot: tree.Root(), LeafDomain: dom, Proof: tree.Prove(idx[k]),
+			NullifierHash: Nullifier(secret, oh, dom), Secret: secret,
+			PrevRoot: tree.RootAt(prev), Link: tree.Link(prev), LinksTo: linksTo,
+		}
+	}
+	return []Statement{
+		claim("event", 3, 1001, 1, ""),
+		claim("deposit", 775, 778, 1, ""),
+		claim("deposit-order-side", 774, 776, 1, ""),
+		claim("deposit-linked", 781, 1001, 778, "deposit"),
+		claim("deposit-order-side-linked", 780, 1001, 776, "deposit-order-side"),
+	}
+}
+
+// SamplePrevRootAt is the sample tree's root when it held w entries, the genesis entry included (w = 1 is the
+// genesis root).
+func SamplePrevRootAt(w uint64) fr.Element {
+	tree, _ := sampleTree(w - 1)
 	return tree.Root()
 }

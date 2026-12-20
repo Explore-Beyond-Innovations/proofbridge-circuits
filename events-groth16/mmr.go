@@ -18,6 +18,39 @@ func KeccakModR(data []byte) fr.Element {
 	return e
 }
 
+// Every chain's tree starts with one fixed entry, appended by the tree contract when it is created, so every real
+// entry has an older root to link to. Its root is the same constant on every chain and every escrow accepts it.
+const (
+	// GenesisLabel hashes (keccak256) to the genesis entry's order hash.
+	GenesisLabel = "ProofBridge.genesis"
+	// GenesisSide is the genesis entry's leaf domain: never a claimable one.
+	GenesisSide = 255
+)
+
+// GenesisOrderHash is keccak256("ProofBridge.genesis"), unreduced, as the contracts hold it.
+func GenesisOrderHash() [32]byte {
+	h := sha3.NewLegacyKeccak256()
+	h.Write([]byte(GenesisLabel))
+	var w [32]byte
+	copy(w[:], h.Sum(nil))
+	return w
+}
+
+// GenesisLeaf is the genesis entry's leaf: poseidon2(order hash mod r, 255).
+func GenesisLeaf() fr.Element {
+	return Hash(KeccakModR([]byte(GenesisLabel)), fr.NewElement(GenesisSide))
+}
+
+// NewGenesisMMR is a tree as the contracts create it: the genesis entry is entry 1.
+func NewGenesisMMR() *MMR {
+	m := NewMMR(DomainTag())
+	m.Append(GenesisLeaf())
+	return m
+}
+
+// GenesisRoot is the root of the tree holding only the genesis entry.
+func GenesisRoot() fr.Element { return NewGenesisMMR().Root() }
+
 // DomainTag is keccak256("ProofBridge.MMR.v1") mod r.
 func DomainTag() fr.Element { return KeccakModR([]byte("ProofBridge.MMR.v1")) }
 

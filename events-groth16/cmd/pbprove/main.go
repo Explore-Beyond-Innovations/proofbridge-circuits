@@ -2,12 +2,16 @@
 // development keys (insecure until the ceremony). Output is ABI-encoded hex on stdout, like the Noir scripts it replaces.
 //
 //	pbprove nullifiers <orderHash> [secret]  -> (bytes32 domain-0 nullifier (the maker's, unlocking on the order chain), bytes32 domain-1 nullifier (the bridger's), bytes32 secret)
+//	pbprove genesis                                                           -> (bytes32 genesis root, bytes32 genesis order hash, uint256 genesis side)
 //	pbprove deposit [--prev N] <nullifier> <orderHash> <isAd> <secret> <orderHash...>  -> (bytes proof, bytes32[] publicInputs)
 //	pbprove event [--prev N] <domain> <subject>                                -> (bytes proof, bytes32[] publicInputs)
 //
+// Every tree starts with the genesis entry, as the tree contracts create it: entry 1 is keccak256("ProofBridge.genesis")
+// with side 255, and the listed order hashes follow as entries 2, 3, ... (all on the claimed side).
+//
 // The five public inputs are [nullifier, orderHash, targetRoot, leafDomain, prevRoot]. prevRoot is the tree's root when
-// it held N entries (--prev; default: every entry before the claimed one). N must be at least 1 and the claimed entry
-// must come after it, so the claimed entry can never be a tree's first.
+// it held N entries, the genesis entry included (--prev; default: every entry before the claimed one, so a call with
+// one order hash links from the genesis root, as does any call with --prev 1). The claimed entry must come after it.
 package main
 
 import (
@@ -121,7 +125,8 @@ func prevFlag(args []string) (uint64, []string) {
 	return 0, args
 }
 
-// linked fills the statement's link from width prev (0 = the width just before the claimed entry, number k from 1).
+// linked fills the statement's link from width prev (0 = the width just before the claimed entry, number k from 1,
+// the genesis entry being number 1).
 func linked(s events.Statement, tree *events.MMR, prev, k uint64) events.Statement {
 	if prev == 0 {
 		prev = k - 1
@@ -136,7 +141,7 @@ func linked(s events.Statement, tree *events.MMR, prev, k uint64) events.Stateme
 func main() {
 	logger.Disable() // stdout carries only the ABI-encoded result
 	if len(os.Args) < 2 {
-		fail("usage: pbprove nullifiers|deposit|event ...")
+		fail("usage: pbprove nullifiers|genesis|deposit|event ...")
 	}
 	args := os.Args[2:]
 	switch os.Args[1] {
@@ -153,6 +158,12 @@ func main() {
 		}
 		d0, d1 := events.Nullifier(secret, oh, 0), events.Nullifier(secret, oh, 1)
 		fmt.Print("0x" + hex.EncodeToString(append(append(w32(d0), w32(d1)...), w32(secret)...)))
+	case "genesis":
+		if len(args) != 0 {
+			fail("genesis takes no arguments")
+		}
+		oh := events.GenesisOrderHash()
+		fmt.Print("0x" + hex.EncodeToString(append(append(w32(events.GenesisRoot()), oh[:]...), pad32(events.GenesisSide)...)))
 	case "deposit":
 		prev, args := prevFlag(args)
 		if len(args) < 5 {
@@ -167,14 +178,14 @@ func main() {
 			dom = 1
 		}
 		oh := modR(args[1])
-		tree := events.NewMMR(events.DomainTag())
+		tree := events.NewGenesisMMR()
 		var li, k uint64
 		found := false
 		for n, l := range args[4:] {
 			x := modR(l)
 			i := tree.Append(events.Hash(x, fr.NewElement(dom)))
 			if x.Equal(&oh) && !found {
-				li, k, found = i, uint64(n)+1, true
+				li, k, found = i, uint64(n)+2, true // the genesis entry is number 1
 			}
 		}
 		if !found {
@@ -194,11 +205,11 @@ func main() {
 			fail("event domain must be 2 or more")
 		}
 		s := modR(args[1])
-		tree := events.NewMMR(events.DomainTag())
+		tree := events.NewGenesisMMR()
 		tree.Append(events.Hash(s, fr.NewElement(0)))
 		tree.Append(events.Hash(s, fr.NewElement(1)))
 		li := tree.Append(events.Hash(s, fr.NewElement(dom)))
-		fmt.Print(prove(linked(events.Statement{OrderHash: s, TargetRoot: tree.Root(), LeafDomain: dom, Proof: tree.Prove(li)}, tree, prev, 3)))
+		fmt.Print(prove(linked(events.Statement{OrderHash: s, TargetRoot: tree.Root(), LeafDomain: dom, Proof: tree.Prove(li)}, tree, prev, 4)))
 	default:
 		fail("unknown subcommand %q", os.Args[1])
 	}
