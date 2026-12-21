@@ -1,0 +1,8 @@
+ProofBridge circuits
+Copyright 2025-2026 Explore Beyond Innovations
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Dependencies fetched at build time keep their own licences, including
+noir-lang/poseidon, Explore-Beyond-Innovations/noir-bls-library and
+Consensys/gnark with gnark-crypto.
