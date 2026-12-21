@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Explore-Beyond-Innovations/proofbridge-contracts
-          ref: 9000073c850a625caa8616a94b32c6740f299660
+          ref: 4aa84d6550fd48acab42fcc39ec84a071e0aa41c
           path: contracts
       - name: Link contracts at monorepo-relative path
         run: ln -sfn "$GITHUB_WORKSPACE/contracts" "$(dirname "$GITHUB_WORKSPACE")/contracts"
