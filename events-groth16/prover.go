@@ -22,8 +22,8 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-// The production prover's side of the package: a JSON witness in, the 384-byte proof (D7) and the four public
-// inputs (D6) out, on a proving key whose sha256 the caller pins.
+// The production prover's side of the package: a JSON witness in, the 384-byte proof (D7) and the five public
+// inputs out, on a proving key whose sha256 the caller pins.
 
 // ErrKeyPin is returned when a key file does not hash to the caller's pin.
 var ErrKeyPin = errors.New("key pin mismatch")
@@ -45,6 +45,14 @@ type WitnessJSON struct {
 	Peaks         []string `json:"peaks"`
 	PeaksLen      string   `json:"peaks_len"`
 	ChosenPeak    string   `json:"chosen_peak"`
+
+	// The link (all by height, 0 = one leaf, at most 31 entries, zero where the width has no peak or the climb no node).
+	PrevRoot     string   `json:"prev_root"`
+	PrevWidth    string   `json:"prev_width"`
+	LinkOldPeaks []string `json:"link_old_peaks"`
+	LinkNewPeaks []string `json:"link_new_peaks"`
+	LinkFirstNew string   `json:"link_first_new"`
+	LinkNewRight []string `json:"link_new_right"`
 }
 
 // ProofJSON is the prover's answer.
@@ -100,9 +108,9 @@ func parseU32(name, s string) (uint64, error) {
 	return v.Uint64(), nil
 }
 
-// Assignment turns a witness into the circuit assignment and its four public inputs.
-func (w *WitnessJSON) Assignment() (*Circuit, [4]fr.Element, error) {
-	var pub [4]fr.Element
+// Assignment turns a witness into the circuit assignment and its five public inputs.
+func (w *WitnessJSON) Assignment() (*Circuit, [NPublic]fr.Element, error) {
+	var pub [NPublic]fr.Element
 	c := &Circuit{}
 	fields := []struct {
 		name string
@@ -114,7 +122,9 @@ func (w *WitnessJSON) Assignment() (*Circuit, [4]fr.Element, error) {
 		{"order_hash", w.OrderHash, &c.OrderHash, 1},
 		{"target_root", w.TargetRoot, &c.TargetRoot, 2},
 		{"leaf_domain", w.LeafDomain, &c.LeafDomain, 3},
+		{"prev_root", w.PrevRoot, &c.PrevRoot, 4},
 		{"secret", w.Secret, &c.Secret, -1},
+		{"link_first_new", w.LinkFirstNew, &c.FirstNew, -1},
 	}
 	for _, f := range fields {
 		v, err := parseField(f.name, f.s)
@@ -133,6 +143,7 @@ func (w *WitnessJSON) Assignment() (*Circuit, [4]fr.Element, error) {
 	}{
 		{"leaf_index", w.LeafIndex, &c.LeafIndex}, {"width", w.Width, &c.Width}, {"path_len", w.PathLen, &c.PathLen},
 		{"peaks_len", w.PeaksLen, &c.PeaksLen}, {"chosen_peak", w.ChosenPeak, &c.ChosenPeak},
+		{"prev_width", w.PrevWidth, &c.PrevWidth},
 	}
 	for _, f := range u32s {
 		v, err := parseU32(f.name, f.s)
@@ -174,6 +185,25 @@ func (w *WitnessJSON) Assignment() (*Circuit, [4]fr.Element, error) {
 			c.Peaks[j] = v
 		}
 	}
+	if len(w.LinkOldPeaks) > H || len(w.LinkNewPeaks) > H || len(w.LinkNewRight) > H {
+		return nil, pub, fmt.Errorf("a link array is longer than 31")
+	}
+	for _, l := range []struct {
+		name string
+		src  []string
+		dst  *[H]frontend.Variable
+	}{{"link_old_peaks", w.LinkOldPeaks, &c.OldPk}, {"link_new_peaks", w.LinkNewPeaks, &c.NewPk}, {"link_new_right", w.LinkNewRight, &c.NewRight}} {
+		for h := 0; h < H; h++ {
+			l.dst[h] = 0
+			if h < len(l.src) {
+				v, err := parseField(fmt.Sprintf("%s[%d]", l.name, h), l.src[h])
+				if err != nil {
+					return nil, pub, err
+				}
+				l.dst[h] = v
+			}
+		}
+	}
 	return c, pub, nil
 }
 
@@ -204,8 +234,8 @@ func ParseVkJSON(raw []byte) (*gbls.VerifyingKey, error) {
 	if err := json.Unmarshal(raw, &j); err != nil {
 		return nil, fmt.Errorf("vk.json: %v", err)
 	}
-	if len(j.IC) != 5 {
-		return nil, fmt.Errorf("vk.json: want 5 IC points (4 public inputs), got %d", len(j.IC))
+	if len(j.IC) != NPublic+1 {
+		return nil, fmt.Errorf("vk.json: want %d IC points (%d public inputs), got %d", NPublic+1, NPublic, len(j.IC))
 	}
 	vk := &gbls.VerifyingKey{}
 	g1 := func(name, h string, dst *bls.G1Affine) error {
@@ -325,19 +355,40 @@ func (k *Keys) ProveJSON(w *WitnessJSON) (*ProofJSON, error) {
 	return out, nil
 }
 
-// CheckWitness is a one-leaf SETTLED event claim: what `prover check` proves at boot.
+// WitnessOf renders a statement as the JSON witness: numbers as decimal strings, field values as 0x-hex.
+func WitnessOf(s Statement) *WitnessJSON {
+	h := func(e fr.Element) string { b := e.Bytes(); return "0x" + hex.EncodeToString(b[:]) }
+	p := s.Proof
+	w := &WitnessJSON{
+		NullifierHash: h(s.NullifierHash), OrderHash: h(s.OrderHash), TargetRoot: h(s.TargetRoot),
+		LeafDomain: fmt.Sprint(s.LeafDomain), Secret: h(s.Secret), LeafIndex: fmt.Sprint(p.LeafIndex),
+		Width: fmt.Sprint(p.Width), PathLen: fmt.Sprint(len(p.Siblings)), PeaksLen: fmt.Sprint(len(p.Peaks)),
+		ChosenPeak: fmt.Sprint(p.ChosenPeak),
+		PrevRoot:   h(s.PrevRoot), PrevWidth: fmt.Sprint(s.Link.PrevWidth), LinkFirstNew: h(s.Link.FirstNew),
+	}
+	for i := range p.Siblings {
+		w.Siblings, w.ParentIndex, w.SibIsLeft = append(w.Siblings, h(p.Siblings[i])), append(w.ParentIndex, fmt.Sprint(p.ParentIdx[i])), append(w.SibIsLeft, p.SibIsLeft[i])
+	}
+	for _, pk := range p.Peaks {
+		w.Peaks = append(w.Peaks, h(pk))
+	}
+	for i := 0; i < H; i++ {
+		w.LinkOldPeaks = append(w.LinkOldPeaks, h(s.Link.OldPk[i]))
+		w.LinkNewPeaks = append(w.LinkNewPeaks, h(s.Link.NewPk[i]))
+		w.LinkNewRight = append(w.LinkNewRight, h(s.Link.R[i]))
+	}
+	return w
+}
+
+// CheckWitness is a SETTLED event claim on the entry right after the genesis entry, linked from the genesis root (the
+// smallest claim the link admits: x holds an entry, the claimed entry came after it): what `prover check` proves at boot.
 func CheckWitness() *WitnessJSON {
 	oh := KeccakModR([]byte("proofbridge prover check"))
-	m := NewMMR(DomainTag())
+	m := NewGenesisMMR()
 	li := m.Append(Hash(oh, frU64(3)))
-	p := m.Prove(li)
-	h := func(e fr.Element) string { b := e.Bytes(); return "0x" + hex.EncodeToString(b[:]) }
-	root := m.Root()
-	return &WitnessJSON{
-		NullifierHash: "0", OrderHash: h(oh), TargetRoot: h(root), LeafDomain: "3", Secret: "0",
-		LeafIndex: fmt.Sprint(p.LeafIndex), Width: fmt.Sprint(p.Width), PathLen: "0",
-		Peaks: []string{h(p.Peaks[0])}, PeaksLen: "1", ChosenPeak: "0",
-	}
+	return WitnessOf(Statement{
+		OrderHash: oh, TargetRoot: m.Root(), LeafDomain: 3, Proof: m.Prove(li), PrevRoot: m.RootAt(1), Link: m.Link(1),
+	})
 }
 
 // WriteDevKeys writes the development proving key (raw) and vk.json; insecure until the ceremony.

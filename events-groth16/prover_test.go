@@ -67,6 +67,12 @@ func witnessOf(s Statement) *WitnessJSON {
 		LeafDomain: fmt.Sprint(s.LeafDomain), Secret: hexEl(s.Secret), LeafIndex: fmt.Sprint(p.LeafIndex),
 		Width: fmt.Sprint(p.Width), PathLen: fmt.Sprint(len(p.Siblings)), PeaksLen: fmt.Sprint(len(p.Peaks)),
 		ChosenPeak: fmt.Sprint(p.ChosenPeak),
+		PrevRoot:   hexEl(s.PrevRoot), PrevWidth: fmt.Sprint(s.Link.PrevWidth), LinkFirstNew: hexEl(s.Link.FirstNew),
+	}
+	for h := 0; h < H; h++ {
+		w.LinkOldPeaks = append(w.LinkOldPeaks, hexEl(s.Link.OldPk[h]))
+		w.LinkNewPeaks = append(w.LinkNewPeaks, hexEl(s.Link.NewPk[h]))
+		w.LinkNewRight = append(w.LinkNewRight, hexEl(s.Link.R[h]))
 	}
 	for i := 0; i < D; i++ {
 		sib, par, left := "0x"+strings.Repeat("0", 64), "0x"+strings.Repeat("0", 64), false
@@ -96,14 +102,14 @@ func loadDev(t *testing.T) *Keys {
 }
 
 // verifyOut checks a prover answer independently: the proof bytes parse and verify under vk.json for the inputs given.
-func verifyOut(t *testing.T, out *ProofJSON, want [4]fr.Element) {
+func verifyOut(t *testing.T, out *ProofJSON, want [NPublic]fr.Element) {
 	t.Helper()
 	raw, err := hex.DecodeString(strings.TrimPrefix(out.Proof, "0x"))
 	if err != nil || len(raw) != 384 {
 		t.Fatalf("proof is not 384 bytes of hex (%d)", len(raw))
 	}
-	if len(out.PublicInputs) != 4 {
-		t.Fatalf("want 4 public inputs, got %d", len(out.PublicInputs))
+	if len(out.PublicInputs) != NPublic {
+		t.Fatalf("want 5 public inputs, got %d", len(out.PublicInputs))
 	}
 	for i, e := range want {
 		if out.PublicInputs[i] != hexEl(e) {
@@ -124,12 +130,12 @@ func verifyOut(t *testing.T, out *ProofJSON, want [4]fr.Element) {
 		off += n
 	}
 	pw, _ := witness.New(ecc.BLS12_381.ScalarField())
-	vals := make(chan any, 4)
+	vals := make(chan any, NPublic)
 	for _, e := range want {
 		vals <- e
 	}
 	close(vals)
-	if err := pw.Fill(4, 0, vals); err != nil {
+	if err := pw.Fill(NPublic, 0, vals); err != nil {
 		t.Fatal(err)
 	}
 	if err := groth16.Verify(&p, vk, pw); err != nil {
