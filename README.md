@@ -115,3 +115,7 @@ auth/                    the BLS aggregate-signature circuit (+ its fixtures and
 tests/events-noir/       fixture generator, adversarial suite, SDK end-to-end test
 scripts/build_circuits.sh  compile, prove and write verification keys
 ```
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Dependencies fetched at build time keep their own licences.
